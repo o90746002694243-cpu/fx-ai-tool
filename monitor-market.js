@@ -13,7 +13,7 @@ const {explainShadow, settleShadows, shadowSummary} = require("./shadow-tracker"
 const parallel = require("./parallel-strategies");
 const { audit: auditFeatures } = require("./feature-audit");
 const { notificationId } = require("./notification-id");
-const { getPushConfig } = require("./push-config");
+const { getPushConfig, interpretPushResponse } = require("./push-config");
 const { canStartSixHourTrade } = require("./weekend-guard");
 const { reopenCooldown, allowedToPush, recordPush } = require("./push-guard");
 async function loadImportantEvents() {
@@ -267,6 +267,7 @@ const actualWinRateText =
       
     const decisionAt = new Date().toISOString();
     let notificationSent = false;
+    let notificationTargetWarning = false;
     let notificationErrorText = null;
     if (shouldNotify && !oneSignalKey) notificationErrorText = "OneSignal APIキー未設定";
     else if (shouldNotify && !pushConfig.ready) notificationErrorText = "OneSignal送信先設定が無効";
@@ -352,14 +353,15 @@ const actualWinRateText =
         try { notificationResult = JSON.parse(notificationBody); }
         catch { throw new Error("OneSignal returned non-JSON HTTP " + notificationResponse.status); }
         
-        // HTTP 200 alone does not mean OneSignal accepted any recipients.
-        const recipientCount = Number(notificationResult?.recipients);
-        if (!notificationResponse.ok || notificationResult?.errors ||
-            !notificationResult?.id || !(recipientCount > 0)) {
-          throw new Error("OneSignal did not accept push: HTTP " +
-            notificationResponse.status + " " + JSON.stringify(notificationResult));
+        // Creation and receipt are separate. Do not retry an already
+        // created message just because some subscription IDs were rejected.
+        const pushResult = interpretPushResponse(notificationResponse.ok, notificationResult);
+        if (!pushResult.accepted) {
+          throw new Error("OneSignal が通知を受理しませんでした（HTTP " +
+            notificationResponse.status + "）");
         }
         notificationSent = true;
+        notificationTargetWarning = pushResult.partial;
         // Save the accepted notification independently from the trade tracker.
         // If persisting this fails, the existing OneSignal idempotency key still
         // protects retries of the exact same candle; log the error for diagnosis.
@@ -369,7 +371,7 @@ const actualWinRateText =
           console.error("CRITICAL: notification accepted but push history save failed",pushLogError);
         }
         console.log("OneSignal notification accepted:", {
-          pair, id: notificationResult.id, recipients: recipientCount
+          pair, id: notificationResult.id, recipients: pushResult.recipientCount, targetWarning: notificationTargetWarning
         });
         // Track only accepted push requests, not failed attempts.
         const added = addSignal(tracker, {
@@ -495,15 +497,15 @@ const actualWinRateText =
 
         shouldNotify,
         notificationSent,
-        notificationStatus: notificationSent ? "送信受理" : notificationErrorText ? "通知送信失敗" : shouldNotify ? "送信未完了" : "条件未達",
-        notificationReason: notificationErrorText || skipReasons.join("／") || (notificationSent ? "送信先が受理" : "通知送信を確認できません"),
+        notificationStatus: notificationSent ? (notificationTargetWarning ? "一部送信先に警告・受理" : "送信受理") : notificationErrorText ? "通知送信失敗" : shouldNotify ? "送信未完了" : "条件未達",
+        notificationReason: notificationErrorText || skipReasons.join("／") || (notificationSent ? (notificationTargetWarning ? "一部送信先に問題があります。端末の受信は未確認" : "OneSignalが受理。端末の受信は未確認") : "通知送信を確認できません"),
         skipReasons,
         diagnostic: {
           candidateEligible, probabilityPassed, eligible: signalEligible,
           dataFresh: !stale, reopeningBlocked, quietHoursBlocked, pushGate, noOpenSignal: !alreadyTracking,
           noImportantEvent: !importantEvent, storageAvailable: !!tradeStore,
           pushAttempted: shouldNotify && !isDuplicate && !!oneSignalKey && pushConfig.ready,
-          pushAccepted: notificationSent, pushTargetCount: pushConfig.subscriptions.length,
+          pushAccepted: notificationSent, pushTargetWarning: notificationTargetWarning, pushTargetCount: pushConfig.subscriptions.length,
           pushTargetConfigured: pushConfig.configured, pushConfigValid: pushConfig.ready,
           pushApiKeyPresent: !!oneSignalKey,
           candleTime: latest.datetime, candleAgeSeconds, m5Status, m5Error, recordedAt: decisionAt
