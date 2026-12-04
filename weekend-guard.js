@@ -14,4 +14,8 @@ function canStartSixHourTrade(now = Date.now()) {
   // Friday New York 11:00 onward: fewer than 6 trading hours remain.
   return !crossedMarketClosure(now, now + 6*60*60*1000);
 }
-module.exports = { crossedMarketClosure, canStartSixHourTrade };
+function canStartThreeHourTrade(now = Date.now()) {
+  return Number.isFinite(now) && isFxMarketOpen(new Date(now)) &&
+    !crossedMarketClosure(now, now + 3*60*60*1000);
+}
+module.exports = { crossedMarketClosure, canStartSixHourTrade, canStartThreeHourTrade };
