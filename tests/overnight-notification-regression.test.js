@@ -6,13 +6,13 @@ const path = require('node:path');
 const monitor = fs.readFileSync(path.join(__dirname, '../netlify/functions/monitor-market.js'), 'utf8');
 const { provisional60Gate } = require('../netlify/functions/probability');
 
-test('JST 02:00-08:00 no longer blocks notifications outright', () => {
-  assert.doesNotMatch(monitor, /isJstQuietHours\(/);
-  assert.doesNotMatch(monitor, /!quietHoursBlocked\s*&&/);
-  assert.match(monitor, /const quietHoursBlocked = false/);
+test('JST 02:00-08:00 blocks live push, not settlement', () => {
+  assert.match(monitor, /const quietHoursBlocked = isJstQuietHours\(decisionTime\)/);
+  assert.match(monitor, /!quietHoursBlocked\s*&&/);
+  assert.ok(monitor.indexOf('kpi.settle(')<monitor.indexOf('const shouldNotify'));
 });
 test('quality, market and event restrictions remain active', () => {
-  for (const term of ['canStartSixHourTrade()', '!reopeningBlocked', 'pushGate.allowed', 'signalEligible', '!stale', '!alreadyTracking', '!importantEvent', 'Boolean(tradeStore)']) {
+  for (const term of ['!marketWindowBlocked', '!reopeningBlocked', 'pushGate.allowed', 'signalEligible', '!stale', '!alreadyTracking', '!importantEvent', 'Boolean(tradeStore)']) {
     assert.ok(monitor.includes(term), 'Missing guard ' + term);
   }
 });

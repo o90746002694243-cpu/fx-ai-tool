@@ -1,0 +1,63 @@
+<!doctype html><html lang="ja"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>FX AI Tool｜通知実績</title>
+<style>
+:root{color-scheme:dark}body{margin:0 auto;max-width:68rem;padding:1.1rem;font:16px system-ui;background:#101a2d;color:#ecf2ff}
+h1{font-size:1.6rem}h2{font-size:1.16rem;margin-top:1.8rem}.box{padding:1rem;background:#1b2a45;border-radius:.65rem}
+button{font:inherit;padding:.45rem .8rem;border-radius:.35rem}.scroll{overflow-x:auto}
+table{border-collapse:collapse;white-space:nowrap;width:100%}th,td{padding:.55rem;text-align:right;border-bottom:1px solid #54627e}
+th:first-child,td:first-child{text-align:left}p,li{line-height:1.6}.note{color:#cfdaed}
+</style>
+<h1>FX AI Tool｜通知実績</h1>
+<p>目標：5通貨合計で1日5〜10件、3時間以内の利確率60％以上、コスト控除後RR 1:1.5以上。</p>
+<button id="refresh" type="button">読み直す</button>
+<p id="status" class="box" aria-live="polite">記録を確認中</p>
+<section id="report" hidden>
+<h2>現在の戦略の合計</h2><p class="box" id="totals"></p>
+<h2>日別（日本時間・直近14日）</h2><div class="scroll"><table id="daily"><thead><tr><th scope="col">日付</th><th scope="col">送信受理</th><th scope="col">勝ち</th><th scope="col">負け</th><th scope="col">時間切れ</th><th scope="col">判定不能</th><th scope="col">判定待ち</th><th scope="col">利確率</th></tr></thead><tbody></tbody></table></div>
+<h2>止まった箇所（直近14日）</h2><div class="scroll"><table id="gates"><thead><tr><th>日付</th><th>記録した判定</th><th>候補条件を通過</th><th>結果・主な停止理由（件数）</th></tr></thead><tbody></tbody></table></div><h2>通貨ペア別</h2><div class="scroll"><table id="pairs"><thead><tr><th scope="col">通貨</th><th scope="col">送信受理</th><th scope="col">勝ち</th><th scope="col">負け</th><th scope="col">時間切れ</th><th scope="col">判定不能</th><th scope="col">判定待ち</th><th scope="col">利確率</th></tr></thead><tbody></tbody></table></div>
+</section>
+<ul class="note"><li>通知数はOneSignalが受理した件数です。端末への到着・約定件数・仮想候補の数ではありません。</li>
+<li>3時間以内のTP先着だけを勝ちとして集計。同じ足でTPとSLに到達、またはデータ不足などで順序を確定できない場合は「判定不能」とし、時間切れとともに勝率の分母に含めます。判定待ちは未集計です。</li>
+<li>RR・pipsは固定スプレッドを用いた試算で、実際の約定・滑りは未反映。pipsを算出できた件数を併記します。30件は初期の目安で、目標の再現性を証明しません。</li>
+<li>停止理由は1回の判定につき主な1理由。記録した判定は15分枠・通貨ごとに1件です。0件は「受理の記録なし」。休日や監視停止もあり、正常稼働とは限りません。日本時間2:00〜8:00の新規通知は停止し、結果の追跡は続けます。</li></ul>
+<script>
+"use strict";
+const $=id=>document.getElementById(id), fmt=v=>Number.isFinite(v)?String(v):"未集計";
+const pct=v=>Number.isFinite(v)?v+"%":"未集計";
+function draw(id,list,name){
+  const body=$(id).querySelector("tbody");body.replaceChildren();
+  for(const d of list){
+    const row=body.insertRow();
+    for(const x of [name(d),d.accepted,d.win,d.loss,d.timeout,d.ambiguous+d.unverified,d.pending,pct(d.winRatePct)])row.insertCell().textContent=x;
+  }
+}
+async function load(){
+  $("refresh").disabled=true;$("report").hidden=true;$("status").textContent="記録を確認中";
+  try{
+    const response=await fetch("/.netlify/functions/market-status",{cache:"no-store"});
+    if(!response.ok) throw Error("status");
+    const payload=await response.json();if(!payload.ok)throw Error("invalid");
+    const k=payload.notificationKpi;
+    if(!k||k.state==="not_started"){
+      $("status").textContent=k?"集計開始前。次の監視実行後から記録します。":"この本番版には、まだ実績集計が入っていません。";
+      return;
+    }
+    const t=k.total, health=payload.monitoringHealth||[];
+    const good=health.filter(v=>v.status==="ok").length;
+    $("status").textContent="最新の監視状況："+good+"/5通貨が更新済み。"+(t.sampleReady?"集計対象 "+t.judged+"件":"検証中（判定 "+t.judged+"件 / 初期目安30件）")+(t.overdue?" ／ 判定遅延 "+t.overdue+"件":"");
+    $("totals").textContent="送信受理 "+t.accepted+"件（送信先警告あり "+t.partial+"件）／ 利確率 "+pct(t.winRatePct)+" ／ 通知時の平均RR 1:"+fmt(t.plannedRR)+" ／ 値幅から算出したRR 1:"+fmt(t.realizedModelRR)+" ／ 算出可能分の平均損益 "+fmt(t.meanModelNetPips)+" pips（"+t.pipsSample+"/"+t.judged+"件）";
+    draw("daily",k.days,d=>d.date+(d.isPartial?"（一部）":""));
+    draw("pairs",k.pairs,d=>d.pair);
+    const gates=$("gates").querySelector("tbody");gates.replaceChildren();
+    const labels={accepted:"受理",push_error:"配信サービスのエラー",push_config:"送信設定不足",not_attempted:"送信未実行",market_window:"残り市場時間不足",quiet_hours:"通知停止時間",reopen_wait:"週明け待機",stale:"データ遅延",important_event:"重要指標",pending:"同一通貨判定待ち",cooldown:"通知間隔",signal_quality:"売買条件未達"};
+    for(const d of k.days){
+      const row=gates.insertRow(), g=d.gate??{checks:0,eligible:0,stages:{}};
+      const desc=Object.entries(g.stages).sort((a,b)=>b[1]-a[1]).map(([key,n])=>(labels[key]??key)+" "+n).join("／");
+      for(const x of [d.date,g.checks,g.eligible,desc||"判定記録なし"])row.insertCell().textContent=x;
+    }
+    $("report").hidden=false;
+  }catch{ $("status").textContent="記録を取得できません。0件とは区別してください。"; }
+  finally{$("refresh").disabled=false;}
+}
+$("refresh").addEventListener("click",load);load();
+</script></html>

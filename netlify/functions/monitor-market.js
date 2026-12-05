@@ -14,8 +14,10 @@ const parallel = require("./parallel-strategies");
 const { audit: auditFeatures } = require("./feature-audit");
 const { notificationId } = require("./notification-id");
 const { getPushConfig, interpretPushResponse } = require("./push-config");
-const { canStartSixHourTrade } = require("./weekend-guard");
+const { canStartSixHourTrade, canStartThreeHourTrade } = require("./weekend-guard");
 const { reopenCooldown, allowedToPush, recordPush } = require("./push-guard");
+const {isJstQuietHours} = require("./quiet-hours");
+const kpi = require("./notification-kpi");
 async function loadImportantEvents() {
   try {
     const response = await fetch(
@@ -102,6 +104,7 @@ const {
   store: tradeStore,
   tracker
 } = await loadTracker(event); 
+    if (tradeStore) kpi.start(tracker);
     const importantEvents = await loadImportantEvents();
    
     const pairs = [
@@ -215,6 +218,7 @@ const {
     // Research-only comparison. Never influences the live notification gate.
     // Avoid recording candidates from stale/future candles or without durable storage.
     parallel.settle(tracker, pair, candles);
+    kpi.settle(tracker, pair, candles);
     const parallelCandidates = !stale && latest.endTime <= Date.now() + 60 * 1000 && Boolean(tradeStore)
       ? parallel.record(tracker, pair, analysis, latest)
       : [];
@@ -246,11 +250,11 @@ const {
     // rely on the deterministic OneSignal idempotency key for identical candles.
     const pushLog = tradeStore ? await tradeStore.get("push-alert-history-v1", {type:"json"}) : null;
     const pushGate = allowedToPush(pushLog, pair);
-    const reopeningBlocked = reopenCooldown();
-    // No blanket JST 02:00-08:00 push ban: trade-quality, spread, event,
-    // cooldown and market-session checks still apply at every hour.
-    const quietHoursBlocked = false; // retained for backward-compatible diagnostics
-    const shouldNotify = canStartSixHourTrade() && !reopeningBlocked && pushGate.allowed && signalEligible && !stale && !alreadyTracking && !importantEvent && Boolean(tradeStore);
+    const decisionTime = new Date();
+    const reopeningBlocked = reopenCooldown(decisionTime);
+    const quietHoursBlocked = isJstQuietHours(decisionTime);
+    const marketWindowBlocked = !canStartThreeHourTrade(decisionTime.getTime());
+    const shouldNotify = !marketWindowBlocked && !reopeningBlocked && !quietHoursBlocked && pushGate.allowed && signalEligible && !stale && !alreadyTracking && !importantEvent && Boolean(tradeStore);
 
 
         const oneSignalKey = (process.env.ONESIGNAL_API_KEY || "").trim();
@@ -265,7 +269,7 @@ const isDuplicate = hasOpenSignal(tracker, pair);
 const actualWinRateText =
   formatActualWinRate(tracker, pair);
       
-    const decisionAt = new Date().toISOString();
+    const decisionAt = decisionTime.toISOString();
     let notificationSent = false;
     let notificationTargetWarning = false;
     let notificationErrorText = null;
@@ -281,8 +285,10 @@ const actualWinRateText =
 
       if (!skipReasons.length) skipReasons.push("その他の通知条件未達");
     }
+    if (marketWindowBlocked) skipReasons.push("市場クローズまで連続3時間の取引時間を確保できない");
     if (stale) skipReasons.push("ローソク足データが古い（仮想実績も新規登録しない）");
     if (alreadyTracking) skipReasons.push("同一通貨の未決済シグナルあり");
+    if (quietHoursBlocked) skipReasons.push("日本時間02:00〜08:00の新規通知停止");
     if (reopeningBlocked) skipReasons.push("週明け市場再開後90分の新規通知停止");
     if (!pushGate.allowed) skipReasons.push(pushGate.reason);
     if (importantEvent) skipReasons.push("重要経済指標の前後");
@@ -362,6 +368,12 @@ const actualWinRateText =
         }
         notificationSent = true;
         notificationTargetWarning = pushResult.partial;
+        kpi.accepted(tracker, {
+          key: notificationId(STRATEGY_VERSION, pair, direction, latest.datetime),
+          pair,direction,entryPrice,takeProfit,stopLoss,
+          rr:riskReward,spreadPips:analysis.spreadPips,
+          version:STRATEGY_VERSION,partial:notificationTargetWarning
+        });
         // Save the accepted notification independently from the trade tracker.
         // If persisting this fails, the existing OneSignal idempotency key still
         // protects retries of the exact same candle; log the error for diagnosis.
@@ -382,7 +394,7 @@ const actualWinRateText =
           chartPattern: analysis.chartPattern
         });
         if (!added) console.error("Push accepted but trade signal was not recorded:", pair);
-        else {
+        {
           const immediatelySaved = await saveTracker(tradeStore, tracker);
           if (!immediatelySaved) console.error("CRITICAL: Push accepted but trade record save failed:", pair);
         }
@@ -392,6 +404,15 @@ const actualWinRateText =
         console.error("OneSignal notification error:", notificationError);
       }
     }
+    if (tradeStore) kpi.observeGate(tracker, {
+      pair, version: STRATEGY_VERSION, at: decisionTime.getTime(), eligible: candidateEligible,
+      stage: notificationSent ? "accepted" : shouldNotify ?
+        (notificationErrorText ? (oneSignalKey && pushConfig.ready ? "push_error" : "push_config") : "not_attempted") :
+        marketWindowBlocked ? "market_window" : quietHoursBlocked ? "quiet_hours" :
+        reopeningBlocked ? "reopen_wait" : stale ? "stale" : importantEvent ? "important_event" :
+        alreadyTracking ? "pending" : !pushGate.allowed ? "cooldown" : !signalEligible ? "signal_quality" :
+        "not_attempted"
+    });
     console.log("FX monitor result:", {
       pair,
       interval,
@@ -502,7 +523,7 @@ const actualWinRateText =
         skipReasons,
         diagnostic: {
           candidateEligible, probabilityPassed, eligible: signalEligible,
-          dataFresh: !stale, reopeningBlocked, quietHoursBlocked, pushGate, noOpenSignal: !alreadyTracking,
+          dataFresh: !stale, reopeningBlocked, quietHoursBlocked, marketWindowBlocked, pushGate, noOpenSignal: !alreadyTracking,
           noImportantEvent: !importantEvent, storageAvailable: !!tradeStore,
           pushAttempted: shouldNotify && !isDuplicate && !!oneSignalKey && pushConfig.ready,
           pushAccepted: notificationSent, pushTargetWarning: notificationTargetWarning, pushTargetCount: pushConfig.subscriptions.length,
