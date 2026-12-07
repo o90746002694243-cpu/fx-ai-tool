@@ -190,12 +190,10 @@ button:disabled{
     <h1>📈 FX AI Tool</h1>
     <section aria-label="自動監視と検証結果">
       <h2>自動監視・勝率検証</h2>
-      <p>15分足の候補を、確定した1時間足・4時間足の方向で確認します。</p>
-      <p>通知条件：実績30件未満でも暫定60%指数（スコア換算・未校正）で判定。5通貨各30件の結果を収集して改善します。暫定指数は予測勝率ではなく、実際の勝率60%を保証しません。</p>
+      <p>最新の判定と、通常通知の3時間実績を表示します。送信受理件数は配信サービスの記録で、端末への到着件数や実際の約定件数ではありません。</p>
+      <p id="notificationSummary" aria-live="polite">通常通知の実績を読み込み中…</p>
+      <p><a href="/fx-goals.html" style="color:#a8d9ff">通知実績の詳細（日別・通貨ペア別）</a></p>
       <div id="marketSummary" aria-live="polite">監視状況を読み込み中…</div>
-      <p style="font-size:13px;line-height:1.6">過去検証は仮想約定の参考値です。スプレッド・滑り・過去の指標回避は未反映。
-      TPとSLの両方に到達した足・6時間で未決着の取引も分母に含めます。30件未満は検証中です。
-      新ルールの実績は別集計です。過去の実績記録は保持しています。</p>
     </section>
     <div id="notificationDetail" class="result" style="display: none;">
   <h2>📩 通知内容</h2>
@@ -1147,12 +1145,30 @@ function formatPaperTradeTime(value) {
 }
 
 // ===== Read-only scheduled monitoring summaries =====
+function formatNotificationResults(stats) {
+  const counts = ["accepted", "judged", "pending", "win", "loss", "ambiguous", "unverified", "timeout"];
+  if (!stats || !counts.every(key => Number.isSafeInteger(stats[key]) && stats[key] >= 0)) {
+    return "実績を取得できません（0件とは別です）";
+  }
+  const rate = stats.judged > 0 && Number.isFinite(stats.winRatePct) ? stats.winRatePct + "%" : "未集計";
+  return "送信受理：" + stats.accepted + "件／判定済み：" + stats.judged + "件／判定待ち：" + stats.pending + "件\n" +
+    "勝ち：" + stats.win + "／負け：" + stats.loss + "／判定不能：" + (stats.ambiguous + stats.unverified) +
+    "／時間切れ：" + stats.timeout + "／利確率：" + rate;
+}
+
 async function monitorMarket() {
   const box = document.getElementById("marketSummary");
+  const summary = document.getElementById("notificationSummary");
   try {
     const response = await fetch("/.netlify/functions/market-status", {cache:"no-store"});
     const data = await response.json();
     if (!response.ok || !data.ok) throw new Error(data.error || "取得失敗");
+    const kpi = data.notificationKpi;
+    summary.style.whiteSpace = "pre-wrap";
+    summary.textContent = "5通貨合計（現在の戦略）\n" + (kpi?.state === "not_started"
+      ? "通常通知の集計開始前"
+      : formatNotificationResults(kpi?.total));
+    const statsByPair = new Map((Array.isArray(kpi?.pairs) ? kpi.pairs : []).map(stats => [stats.pair, stats]));
     box.replaceChildren();
     for (const health of data.monitoringHealth || []) {
       if (health.status === "ok" || health.status === "error") continue;
@@ -1168,10 +1184,7 @@ async function monitorMarket() {
       if (latestErrorPairs.has(result.pair)) continue; // Newer fetch errors supersede old successful checks.
       const row = document.createElement("div");
       row.style.cssText = "padding:14px 0;border-bottom:1px solid #4e6787;white-space:pre-wrap;line-height:1.7";
-      const bt = result.backtest || {};
-      const higher = result.higherTimeframes || {};
       const old = Date.now() - Date.parse(result.checkedAt) > 90 * 60 * 1000;
-      const stats = result.simpleStats || {};
       const paper = result.paperTrade;
       const num = n => Number.isFinite(Number(n)) ? Number(n).toFixed(3) : "-";
       // Never present saved results from an older strategy as current decisions.
@@ -1191,12 +1204,8 @@ async function monitorMarket() {
       row.textContent = result.pair + "：" + result.direction + "\n" +
         "稼働中の判定：" + result.strategyVersion + "／通知基準：" + (result.targetScore ?? "未記録") + "点以上\n" +
         "方式：" + (result.notificationMode || "旧版") + "\n" +
-        "【新方式・実測結果】\n" +
-        "確定：" + (stats.completed ?? 0) + "件／判定待ち：" + (stats.pending ?? 0) + "件\n" +
-        "勝ち：" + (stats.wins ?? 0) + "／負け：" + (stats.losses ?? 0) +
-        "／両方到達：" + (stats.ambiguous ?? 0) + "／時間切れ：" + (stats.expired ?? 0) + "\n" +
-        "実測勝率：" + (stats.winRate == null ? "未検証" : stats.winRate + "%") +
-        "（両方到達・時間切れも不成功として計算）\n" +
+        "【通常通知の3時間実績】\n" +
+        (kpi?.state === "not_started" ? "集計開始前" : formatNotificationResults(statsByPair.get(result.pair))) + "\n" +
         "【最新の仮想トレード】\n" +
         (paper ?
           "方向：" + paper.direction + "／結果：" + (paper.result || "判定待ち") + "\n" +
@@ -1219,7 +1228,10 @@ async function monitorMarket() {
       row.textContent = "現在の監視エラー（通知判定できません）：" + problem.pair + "\n" + problem.error + "\n発生：" + new Date(problem.checkedAt).toLocaleString("ja-JP");
       box.appendChild(row);
     }
-  } catch (error) { box.textContent = "監視状況：" + error.message; }
+  } catch (error) {
+    summary.textContent = "通常通知の実績を取得できません（0件とは別です）";
+    box.textContent = "監視状況：" + error.message;
+  }
 }
 
 // ===== 自動監視ステータス表示 =====
