@@ -12,7 +12,7 @@ function ledger(t){
 }
 function start(t,now=Date.now()){const k=ledger(t);if(k.startedAt===null)k.startedAt=now;}
 function accepted(t,s,now=Date.now()){
-  const {key,pair,direction,entryPrice,takeProfit,stopLoss,spreadPips,rr,version,partial}=s;
+  const {key,pair,direction,entryPrice,takeProfit,stopLoss,spreadPips,rr,version,partial,indicatorObservation}=s;
   if(!key||!PAIRS.includes(pair)||!["買い","売り"].includes(direction)||![entryPrice,takeProfit,stopLoss].every(x=>finite(x)&&x>0))return false;
   const buy=direction==="買い";
   if(!(buy?takeProfit>entryPrice&&entryPrice>stopLoss:takeProfit<entryPrice&&entryPrice<stopLoss))return false;
@@ -20,7 +20,8 @@ function accepted(t,s,now=Date.now()){
   const k=ledger(t);
   k.rows=k.rows.filter(r=>r.at>=now-RETAIN);
   if(k.rows.some(r=>r.key===key))return false;
-  k.rows.push({key,pair,direction,entryPrice,takeProfit,stopLoss,spreadPips:finite(spreadPips)&&spreadPips>=0?spreadPips:null,rr:finite(rr)&&rr>0?rr:null,version,partial:!!partial,at:now,end:now+HORIZON,status:"pending"});
+  k.rows.push({key,pair,direction,entryPrice,takeProfit,stopLoss,spreadPips:finite(spreadPips)&&spreadPips>=0?spreadPips:null,rr:finite(rr)&&rr>0?rr:null,version,partial:!!partial,at:now,end:now+HORIZON,status:"pending",
+    ...(indicatorObservation ? {indicatorObservation} : {})});
   k.rows=k.rows.slice(-MAX);
   return true;
 }

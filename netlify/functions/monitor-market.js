@@ -1,3 +1,4 @@
+const {observeIndicators} = require("./indicator-observation");
 const { evaluate, normalizeCandles, aggregate, backtest, STRATEGY_VERSION } = require("./strategy");
 const {
   loadTracker,
@@ -368,11 +369,18 @@ const actualWinRateText =
         }
         notificationSent = true;
         notificationTargetWarning = pushResult.partial;
+        let indicatorObservation;
+        try {
+          indicatorObservation = observeIndicators(candles, decisionTime.getTime());
+        } catch {
+          // A diagnostic failure must not block accepting or saving the push.
+          indicatorObservation = {schema:1,interval:"15min",reason:"observation_error"};
+        }
         kpi.accepted(tracker, {
           key: notificationId(STRATEGY_VERSION, pair, direction, latest.datetime),
           pair,direction,entryPrice,takeProfit,stopLoss,
           rr:riskReward,spreadPips:analysis.spreadPips,
-          version:STRATEGY_VERSION,partial:notificationTargetWarning
+          version:STRATEGY_VERSION,partial:notificationTargetWarning,indicatorObservation
         });
         // Save the accepted notification independently from the trade tracker.
         // If persisting this fails, the existing OneSignal idempotency key still
