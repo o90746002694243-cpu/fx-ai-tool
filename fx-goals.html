@@ -8,7 +8,7 @@ table{border-collapse:collapse;white-space:nowrap;width:100%}th,td{padding:.55re
 th:first-child,td:first-child{text-align:left}p,li{line-height:1.6}.note{color:#cfdaed}
 </style>
 <h1>FX AI Tool｜通知実績</h1>
-<p>目標：5通貨合計で1日5〜10件、3時間以内の利確率60％以上、コスト控除後RR 1:1.5以上。</p>
+<p>目標：5通貨合計で1日10件前後（ノルマではありません）、3時間以内の利確率3分の2以上（約66.7%）、計画リスクリワード1:1.5。</p>
 <button id="refresh" type="button">読み直す</button>
 <p id="status" class="box" aria-live="polite">記録を確認中</p>
 <section id="report" hidden>
@@ -17,18 +17,19 @@ th:first-child,td:first-child{text-align:left}p,li{line-height:1.6}.note{color:#
 <h2>止まった箇所（直近14日）</h2><div class="scroll"><table id="gates"><thead><tr><th>日付</th><th>記録した判定</th><th>候補条件を通過</th><th>結果・主な停止理由（件数）</th></tr></thead><tbody></tbody></table></div><h2>通貨ペア別</h2><div class="scroll"><table id="pairs"><thead><tr><th scope="col">通貨</th><th scope="col">送信受理</th><th scope="col">勝ち</th><th scope="col">負け</th><th scope="col">時間切れ</th><th scope="col">判定不能</th><th scope="col">判定待ち</th><th scope="col">利確率</th></tr></thead><tbody></tbody></table></div>
 </section>
 <ul class="note"><li>通知数はOneSignalが受理した件数です。端末への到着・約定件数・仮想候補の数ではありません。</li>
-<li>3時間以内のTP先着だけを勝ちとして集計。同じ足でTPとSLに到達、またはデータ不足などで順序を確定できない場合は「判定不能」とし、時間切れとともに勝率の分母に含めます。判定待ちは未集計です。</li>
+<li>3時間以内のTP先着だけを勝ちとして集計。同じ足でTPとSLに到達、またはデータ不足などで順序を確定できない場合は「判定不能」として別表示します。利確率の分母は勝ち・負け・時間切れの合計です。判定不能と判定待ちは分母に含めません。</li>
 <li>RR・pipsは固定スプレッドを用いた試算で、実際の約定・滑りは未反映。pipsを算出できた件数を併記します。30件は初期の目安で、目標の再現性を証明しません。</li>
 <li>停止理由は1回の判定につき主な1理由。記録した判定は15分枠・通貨ごとに1件です。0件は「受理の記録なし」。休日や監視停止もあり、正常稼働とは限りません。日本時間2:00〜8:00の新規通知は停止し、結果の追跡は続けます。</li></ul>
 <script>
 "use strict";
 const $=id=>document.getElementById(id), fmt=v=>Number.isFinite(v)?String(v):"未集計";
 const pct=v=>Number.isFinite(v)?v+"%":"未集計";
+function verifiedRate(d){const n=d.win+d.loss+d.timeout;return n?pct(Math.round(10000*d.win/n)/100):"未集計";}
 function draw(id,list,name){
   const body=$(id).querySelector("tbody");body.replaceChildren();
   for(const d of list){
     const row=body.insertRow();
-    for(const x of [name(d),d.accepted,d.win,d.loss,d.timeout,d.ambiguous+d.unverified,d.pending,pct(d.winRatePct)])row.insertCell().textContent=x;
+    for(const x of [name(d),d.accepted,d.win,d.loss,d.timeout,d.ambiguous+d.unverified,d.pending,verifiedRate(d)])row.insertCell().textContent=x;
   }
 }
 async function load(){
@@ -45,7 +46,7 @@ async function load(){
     const t=k.total, health=payload.monitoringHealth||[];
     const good=health.filter(v=>v.status==="ok").length;
     $("status").textContent="最新の監視状況："+good+"/5通貨が更新済み。"+(t.sampleReady?"集計対象 "+t.judged+"件":"検証中（判定 "+t.judged+"件 / 初期目安30件）")+(t.overdue?" ／ 判定遅延 "+t.overdue+"件":"");
-    $("totals").textContent="送信受理 "+t.accepted+"件（送信先警告あり "+t.partial+"件）／ 利確率 "+pct(t.winRatePct)+" ／ 通知時の平均RR 1:"+fmt(t.plannedRR)+" ／ 値幅から算出したRR 1:"+fmt(t.realizedModelRR)+" ／ 算出可能分の平均損益 "+fmt(t.meanModelNetPips)+" pips（"+t.pipsSample+"/"+t.judged+"件）";
+    $("totals").textContent="送信受理 "+t.accepted+"件（送信先警告あり "+t.partial+"件）／ 利確率 "+verifiedRate(t)+"（判定不能 "+(t.ambiguous+t.unverified)+"件）"+" ／ 通知時の平均RR 1:"+fmt(t.plannedRR)+" ／ 値幅から算出したRR 1:"+fmt(t.realizedModelRR)+" ／ 算出可能分の平均損益 "+fmt(t.meanModelNetPips)+" pips（"+t.pipsSample+"/"+t.judged+"件）";
     draw("daily",k.days,d=>d.date+(d.isPartial?"（一部）":""));
     draw("pairs",k.pairs,d=>d.pair);
     const gates=$("gates").querySelector("tbody");gates.replaceChildren();
