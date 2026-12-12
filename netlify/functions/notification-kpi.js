@@ -52,6 +52,21 @@ function judge(r,candles,now){
   if(cursor<r.end&&now<r.end+BAR)return null;
   return {status:!missing&&cursor>=r.end?"timeout":"unverified",mark:!missing&&cursor>=r.end?last:null};
 }
+// Diagnostic only: keep the official 3-hour verdict and exact-deadline P&L intact.
+function timeoutReference(r,candles,now){
+  if(!finite(r.spreadPips)||r.spreadPips<0) return {reason:"missing_spread"};
+  const at=Math.floor(r.end/BAR)*BAR;
+  const lagMs=r.end-at;
+  if(!finite(at)||at<=r.at||at>now||lagMs>=BAR) return {reason:"no_recent_final_close"};
+  const boundary=candles.filter(c=>c.endTime===at&&c.time===at-BAR);
+  if(!boundary.length || boundary.some(c=>!finite(c.close)||c.close<=0||
+      !thresholds(r,c)||c.close<c.low||c.close>c.high||c.close!==boundary[0].close)){
+    return {reason:"missing_or_inconsistent_final_close"};
+  }
+  const price=boundary[0].close;
+  return {reason:lagMs?"deadline_between_m15_closes":"exact_deadline",price, at,lagMs,
+    modelNetPips:round((price-r.entryPrice)*(r.direction==="買い"?1:-1)*100-r.spreadPips)};
+}
 function settle(t,pair,candles,now=Date.now()){
   for(const r of ledger(t).rows){
     if(r.pair!==pair||r.status!=="pending")continue;
@@ -59,6 +74,7 @@ function settle(t,pair,candles,now=Date.now()){
     if(!result)continue;
     r.status=result.status;r.settledAt=now;
     r.netPips=available(result.mark,r.spreadPips)?round((result.mark-r.entryPrice)*(r.direction==="買い"?1:-1)*100-r.spreadPips):null;
+    if(r.status==="timeout"&&r.netPips===null)r.timeoutReference=timeoutReference(r,candles,now);
   }
 }
 function sum(rows,now){
