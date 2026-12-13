@@ -324,7 +324,7 @@ const actualWinRateText =
     "判定足：" + latest.datetime + "／判定時刻UTC：" + decisionAt + "\n" +
     "暫定60%指数：" + provisional.estimatedScore + "（校正済み勝率ではありません）\n" +
     "類似条件の観測勝率：" + (probability.empiricalWinRate ?? "集計前") + "%（" + probability.sampleSize + "件）\n" +
-    "新ルール実績: " + actualWinRateText + "\n" +
+    "参考実績（旧集計・週報とは別）: " + actualWinRateText + "\n" +
     "過去参考: " + history.text + "\n" +
     "5分足（参考）：" + higherTimeframes.m5 + "／1時間足：" + higherTimeframes.h1 + "／4時間足：" + higherTimeframes.h4 + "\n" +
     "エントリー：" + entryPrice.toFixed(3) + "\n" +
